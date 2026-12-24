@@ -14,7 +14,50 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 
 TOKEN_ENV_VAR = "TELEGRAM_BOT_TOKEN"
 INTERVAL_SECONDS = 300
-TIMER_MESSAGE = "علی ایز مای هارت ❤️"
+# Add, remove, or edit messages in this list.
+# Each chat gets its own shuffled queue: every message is sent once
+# before the list is shuffled and used again.
+TIMER_MESSAGES = [
+    "علی ایز مای هارت ❤️",
+    "Ali, you are my heart. ❤️",
+    "My heart belongs to Ali. 💗",
+    "Ali is my favorite person. 🥰",
+    "Every heartbeat says Ali. ❤️",
+    "Ali makes everything better. ✨",
+    "A little reminder: Ali is loved. 💞",
+    "Ali, you are one of a kind. 🌹",
+    "My world is brighter with Ali. ☀️",
+    "Ali is always in my heart. 💖",
+    "If love had a name, it would be Ali. 💘",
+    "Sending a little love to Ali. 💌",
+    "Ali makes my heart smile. 😊❤️",
+    "No matter the distance, Ali is close to my heart. 💗",
+    "Ali is my happy thought. 🌷",
+    "One name, a thousand feelings: Ali. ❤️",
+    "Ali, you make ordinary moments special. ✨",
+    "A heart full of love for Ali. 💓",
+    "Ali is the sweetest part of my day. 🍓",
+    "Just in case you forgot: Ali is amazing. 🫶",
+    "علی، تو قلب منی. ❤️",
+    "قلبم فقط برای علی می‌تپه. 💗",
+    "علی عزیزترین آدم دنیامه. 🥰",
+    "هر ضربان قلبم اسم علی رو صدا می‌زنه. ❤️",
+    "با علی همه‌چیز قشنگ‌تره. ✨",
+    "یه یادآوری کوچیک: علی دوست‌داشتنیه. 💞",
+    "علی، تو یکی‌دونه‌ای. 🌹",
+    "دنیام با وجود علی روشن‌تره. ☀️",
+    "علی همیشه توی قلبمه. 💖",
+    "اگه عشق اسم داشت، اسمش علی بود. 💘",
+    "یه عالمه عشق برای علی. 💌",
+    "علی لبخند رو به قلبم میاره. 😊❤️",
+    "حتی از دور هم علی به قلبم نزدیکه. 💗",
+    "قشنگ‌ترین فکر امروز من، علیِ. 🌷",
+    "یک اسم، هزار تا احساس: علی. ❤️",
+    "علی، تو لحظه‌های معمولی رو خاص می‌کنی. ✨",
+    "قلبی پر از عشق برای علی. 💓",
+    "علی شیرین‌ترین بخش روزمه. 🍓",
+    "اگه یادت رفته، بدون که علی فوق‌العاده‌ست. 🫶",
+]
 
 logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
@@ -28,12 +71,39 @@ logger = logging.getLogger("ali_is_my_heart_bot")
 def timer_name(chat_id: int) -> str:
     return f"heart_timer_{chat_id}"
 
+def next_message_for_chat(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> str:
+    """Return the next message without repeating until this chat uses the full list."""
+    import random
+
+    bags = context.application.bot_data.setdefault("message_bags", {})
+    bag = bags.get(chat_id)
+
+    if not bag:
+        bag = TIMER_MESSAGES.copy()
+        random.shuffle(bag)
+
+        # Avoid repeating the last message at the boundary between two cycles.
+        last_sent = bags.get(f"last_sent_{chat_id}")
+        if len(bag) > 1 and bag[-1] == last_sent:
+            bag[0], bag[-1] = bag[-1], bag[0]
+
+        bags[chat_id] = bag
+
+    return bag[-1]
+
+
 async def send_heart_message(context: ContextTypes.DEFAULT_TYPE) -> None:
     job = context.job
     chat_id = job.chat_id
+    message_text = next_message_for_chat(context, chat_id)
+
     try:
-        await context.bot.send_message(chat_id=chat_id, text=TIMER_MESSAGE)
-        logger.info("Sent timer message to chat %s", chat_id)
+        await context.bot.send_message(chat_id=chat_id, text=message_text)
+
+        # Remove the message only after Telegram confirms successful delivery.
+        context.application.bot_data["message_bags"][chat_id].pop()
+        context.application.bot_data[f"last_sent_{chat_id}"] = message_text
+        logger.info("Sent a random message to chat %s", chat_id)
     except Forbidden:
         logger.warning("No permission to write in chat %s. Removing its timer.", chat_id)
         job.schedule_removal()
