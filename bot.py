@@ -1,14 +1,8 @@
-
-"""Telegram bot: sends varied affectionate messages on a customizable timer."""
-
 import logging
 import os
-import re
-import sys
 import random
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.error import Forbidden, TelegramError
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -16,564 +10,633 @@ from telegram.ext import (
     ContextTypes,
 )
 
-TOKEN_ENV_VAR = "TELEGRAM_BOT_TOKEN"
-DEFAULT_INTERVAL_SECONDS = 300
-MIN_INTERVAL_SECONDS = 30
-MAX_INTERVAL_SECONDS = 3600
+TOKEN = os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TOKEN")
 
-TIMER_MESSAGES = [
-    "علی ایز مای هارت ❤️",
-    "Ali, you are my heart. ❤️",
-    "My heart belongs to Ali. 💗",
-    "Ali is my favorite person. 🥰",
-    "Every heartbeat says Ali. ❤️",
-    "Ali makes everything better. ✨",
-    "A little reminder: Ali is loved. 💞",
-    "Ali, you are one of a kind. 🌹",
-    "My world is brighter with Ali. ☀️",
-    "Ali is always in my heart. 💖",
-    "If love had a name, it would be Ali. 💘",
-    "Sending a little love to Ali. 💌",
-    "Ali makes my heart smile. 😊❤️",
-    "No matter the distance, Ali is close to my heart. 💗",
-    "Ali is my happy thought. 🌷",
-    "One name, a thousand feelings: Ali. ❤️",
-    "Ali, you make ordinary moments special. ✨",
-    "A heart full of love for Ali. 💓",
-    "Ali is the sweetest part of my day. 🍓",
-    "Just in case you forgot: Ali is amazing. 🫶",
-    "علی، تو قلب منی. ❤️",
-    "قلبم فقط برای علی می‌تپه. 💗",
-    "علی عزیزترین آدم دنیامه. 🥰",
-    "هر ضربان قلبم اسم علی رو صدا می‌زنه. ❤️",
-    "با علی همه‌چیز قشنگ‌تره. ✨",
-    "یه یادآوری کوچیک: علی دوست‌داشتنیه. 💞",
-    "علی، تو یکی‌دونه‌ای. 🌹",
-    "دنیام با وجود علی روشن‌تره. ☀️",
-    "علی همیشه توی قلبمه. 💖",
-    "اگه عشق اسم داشت، اسمش علی بود. 💘",
-    "یه عالمه عشق برای علی. 💌",
-    "علی لبخند رو به قلبم میاره. 😊❤️",
-    "حتی از دور هم علی به قلبم نزدیکه. 💗",
-    "قشنگ‌ترین فکر امروز من، علیِ. 🌷",
-    "یک اسم، هزار تا احساس: علی. ❤️",
-    "علی، تو لحظه‌های معمولی رو خاص می‌کنی. ✨",
-    "قلبی پر از عشق برای علی. 💓",
-    "علی شیرین‌ترین بخش روزمه. 🍓",
-    "اگه یادت رفته، بدون که علی فوق‌العاده‌ست. 🫶",
-    "علی، تو تمام دنیای منی. ❤️",
-]
+DEFAULT_INTERVAL = 300
+MIN_INTERVAL = 30
+MAX_INTERVAL = 3600
 
 logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
     level=logging.INFO,
 )
-
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("httpcore").setLevel(logging.WARNING)
-logger = logging.getLogger("ali_is_my_heart_bot")
+log = logging.getLogger(__name__)
 
 
-def timer_name(chat_id: int) -> str:
-    return f"heart_timer_{chat_id}"
+# =========================
+# 100 Persian romantic messages
+# =========================
+
+PERSIAN_MESSAGES = [
+    "علی جان، قربون اون چشم‌های قشنگت برم. ❤️",
+    "الهی فدای خنده‌های شیرینت بشم علی.",
+    "علی خوشگلم، دلم یه بغل محکم ازت می‌خواد.",
+    "قربون صدات برم که دلم براش ضعف می‌ره.",
+    "علی جان، کاش الان می‌تونستم ببوسمت.",
+    "فدات بشم که این‌قدر تو دل برویی.",
+    "علی قشنگم، یه عالمه بوس طلبت دارم.",
+    "الهی قربون اون صورت ماهت برم.",
+    "علی، دلم برای خود خودت تنگ شده.",
+    "قربون اون لبخندت برم که قند تو دلم آب می‌کنه.",
+    "علی جان، تو خوشگل‌ترین بهونه‌ی لبخند منی.",
+    "فدای اون نگاه نازت بشم.",
+    "علی عزیز دلم، کاش همین الان بغلم بودی.",
+    "الهی من فدای مهربونی‌هات بشم.",
+    "علی جان، دلم می‌خواد هزار بار ببوسمت.",
+    "قربون اون شیطنت‌های بامزه‌ات برم.",
+    "علی خوش‌قلبم، چقدر دوست‌داشتنی‌ای تو.",
+    "فدات شم که انقدر نازی.",
+    "علی، یه بوس از اون لپ‌های خوشگلت می‌خوام.",
+    "الهی قربونت برم که این‌قدر عزیزی.",
+    "علی جان، دلم برای بغل کردنت پر می‌کشه.",
+    "قربون اون خنده‌ی از ته دلت بشم.",
+    "فدای موهای قشنگت بشم علی.",
+    "علی خوشگلم، تو خودِ قشنگی‌ای.",
+    "الهی من قربون اون دل مهربونت برم.",
+    "علی جان، یه عالمه بوس ریز و درشت برات.",
+    "قربون اون ناز کردنت برم.",
+    "علی، دلم می‌خواد فقط نگات کنم و لبخند بزنم.",
+    "فدای اون صدای دوست‌داشتنی‌ات بشم.",
+    "علی جان، تو شیرین‌ترین آدم دنیای منی.",
+    "الهی قربون اون لپ‌های نازت برم.",
+    "علی عزیزم، کاش فاصله‌مون فقط یه قدم بود.",
+    "فدات بشم که با بودنت دلم قنج می‌ره.",
+    "علی جان، یه بغل گرم و هزار تا بوس تقدیمت.",
+    "قربون اون چشمات که آدم توشون گم می‌شه.",
+    "علی خوشگلم، دلم برات یه ذره شده.",
+    "الهی بمیرم برات، چقدر نازی تو.",
+    "فدای اون لبخند دلبرانه‌ات بشم.",
+    "علی جان، تو رو باید هی بوسید و قربون‌صدقه‌ات رفت.",
+    "قربون اون اخم‌های بانمکت برم.",
+    "علی، دلم یه عالمه ناز کردنت رو می‌خواد.",
+    "الهی فدای تک‌تک تار موهات بشم.",
+    "علی قشنگم، تو دلبرترین آدم منی.",
+    "قربون اون دستای قشنگت برم.",
+    "فدات شم که این‌قدر شیرین و خواستنی‌ای.",
+    "علی جان، دلم می‌خواد محکم بچسبمت به خودم.",
+    "الهی قربون اون خنده‌های بی‌هوا برم.",
+    "علی خوش‌تیپ من، چقدر بهت میاد قشنگ باشی.",
+    "فدای اون نگاه پر از نازت بشم.",
+    "علی جان، یه بوس روی پیشونیت، یکی هم روی لپت.",
+    "قربونت برم که اسمتم قشنگه.",
+    "علی عزیز دلم، دلم برای صدات ضعف رفته.",
+    "الهی فدای اون قلب قشنگت بشم.",
+    "علی، کاش الان کنار هم بودیم و بغلت می‌کردم.",
+    "قربون اون ناز و اداهای دوست‌داشتنی‌ات برم.",
+    "فدای خنده‌هات که از هر آهنگی قشنگ‌ترن.",
+    "علی جان، تو خودِ قند و عسلی.",
+    "الهی قربون اون صورت دوست‌داشتنی‌ات برم.",
+    "علی خوشگلم، یه عالمه دلم برات تنگ شده.",
+    "فدات بشم که انقدر به دلم می‌شینی.",
+    "قربون اون چشم‌های شیطونت برم علی.",
+    "علی جان، دلم می‌خواد لپت رو بکشم و ببوسمت.",
+    "الهی قربونت برم، دلبر نازنین من.",
+    "فدای اون صدای آرومت بشم.",
+    "علی، تو قشنگ‌ترین فکر هر لحظه‌ی منی.",
+    "قربون اون لب‌های خندونت برم.",
+    "علی جان، دلم یه شب طولانی کنار تو می‌خواد.",
+    "الهی فدای اون ناز نگاهت بشم.",
+    "فدات بشم، خوشگل‌ترین پسر دنیا.",
+    "علی عزیزم، کاش می‌شد همین الان دستاتو بگیرم.",
+    "قربون اون خنده‌های شیرین و دلبرانه‌ات برم.",
+    "علی جان، تو رو باید توی بغل نگه داشت و هی بوسید.",
+    "الهی قربون اون دلبر بودنت برم.",
+    "فدای اون قیافه‌ی بانمکت بشم علی.",
+    "علی خوشگلم، یه بوس محکم مهمون منی.",
+    "قربون اون ناز صدات برم.",
+    "علی جان، دلم برای دیدنت پر می‌زنه.",
+    "الهی من فدای اون لبخندت بشم.",
+    "علی، تو از اون خوشگلایی که آدم دلش نمیاد چشم برداره.",
+    "قربون اون مهربونی و نازنین بودنت برم.",
+    "علی جان، بیا که دلم یه بغل حسابی می‌خواد.",
+    "فدات بشم که حتی اسمت هم لبخند میاره.",
+    "الهی قربون اون چشم‌های قشنگ و دوست‌داشتنی‌ات برم.",
+    "علی، دلم می‌خواد موهات رو نوازش کنم.",
+    "قربون اون خنده‌ی قشنگت که دلم رو می‌بره.",
+    "علی جان، تو عزیزترین دلبر منی.",
+    "فدای اون لپ‌های تپل و نازت بشم.",
+    "الهی قربونت برم، چقدر شیرینی تو.",
+    "علی خوشگلم، یه دنیا بوس برای تو.",
+    "قربون اون نگاهت برم که دلم رو می‌لرزونه.",
+    "علی جان، دلم می‌خواد زمان کنار تو وایسه.",
+    "فدات بشم که این‌قدر دلنشینی.",
+    "الهی قربون اون خنده‌های قشنگت برم.",
+    "علی، تو همون کسی هستی که دلم می‌خواد هی نازش کنم.",
+    "قربونت برم، خوشگل‌ترین اتفاق قلب من.",
+    "علی جان، یه بغل و هزار تا بوس کمترین چیزیه که ازت می‌خوام.",
+    "فدای اون صورت ماهت بشم، علی جان.",
+    "الهی قربونت برم، دلم برات ضعف می‌ره.",
+    "علی عزیزم، کاش الان سرم روی شونه‌ات بود.",
+    "قربون اون همه قشنگی و ناز بودنت برم.",
+    "علی جان، دوست دارم تا دلم می‌خواد ببوسمت. ❤️",
+]
 
 
-def get_chat_interval(context: ContextTypes.DEFAULT_TYPE) -> int:
-    return int(
-        context.chat_data.get(
-            "interval_seconds",
-            DEFAULT_INTERVAL_SECONDS,
-        )
-    )
+# =========================
+# 100 English romantic messages
+# =========================
+
+ENGLISH_MESSAGES = [
+    "Ali, I wish I could kiss your cute face right now. ❤️",
+    "My sweet Ali, you deserve a million kisses.",
+    "Ali, I miss your hugs more than words can say.",
+    "Oh Ali, you are ridiculously adorable.",
+    "My handsome Ali, sending you the biggest hug.",
+    "Ali, I could spend hours just looking into your eyes.",
+    "Sweet Ali, I wish you were here in my arms.",
+    "Ali, you make my heart melt every single time.",
+    "I would cover your cute cheeks with kisses, Ali.",
+    "My lovely Ali, you are such a sweetheart.",
+    "Ali, I miss that beautiful smile of yours.",
+    "Baby Ali, you are my favorite person to adore.",
+    "Ali, can I steal a thousand kisses from you?",
+    "My dear Ali, you are sweeter than honey.",
+    "Ali, I wish I could hold your hand right now.",
+    "You are so precious to me, Ali.",
+    "Ali, I want to hug you and never let go.",
+    "My gorgeous Ali, you make my heart skip a beat.",
+    "Ali, sending kisses to your lovely face.",
+    "I just want to cuddle with you, Ali.",
+    "Ali, your smile is my favorite view.",
+    "My cutie Ali, I wish I could pinch your cheeks.",
+    "Ali, I am sending you endless love and kisses.",
+    "You are my sweetest thought, Ali.",
+    "Ali, I wish I could fall asleep in your arms.",
+    "My beautiful Ali, I adore every little thing about you.",
+    "Ali, your eyes are dangerously charming.",
+    "I miss you, my lovely Ali. Come here for a hug.",
+    "Ali, you are the cutest reason for my smile.",
+    "My sweet boy Ali, you deserve all the kisses.",
+    "Ali, I wish I could kiss your forehead.",
+    "You are my favorite kind of beautiful, Ali.",
+    "Ali, I want to spoil you with hugs and kisses.",
+    "My darling Ali, you are so incredibly lovable.",
+    "Ali, I could listen to your voice all day.",
+    "I wish I could cuddle you right now, Ali.",
+    "Ali, you are a whole heart full of sweetness.",
+    "My handsome boy, I am sending you a kiss.",
+    "Ali, I want to hold your face and kiss your cheeks.",
+    "You are too cute for my heart, Ali.",
+    "Ali, I wish I could be next to you tonight.",
+    "My precious Ali, I miss you so much.",
+    "Ali, your laugh is sweeter than any melody.",
+    "I would choose your hug over a thousand things, Ali.",
+    "My lovely Ali, you make affection feel effortless.",
+    "Ali, I want to shower you with kisses.",
+    "You are my favorite person to miss, Ali.",
+    "Ali, I wish I could rest my head on your shoulder.",
+    "My sweet handsome Ali, I adore you.",
+    "Ali, one hug from you would make my whole day.",
+    "I want to kiss your nose, your cheeks, and your forehead, Ali.",
+    "Ali, you are the definition of adorable.",
+    "My darling, I wish I could hold you close, Ali.",
+    "Ali, I miss your face and your lovely smile.",
+    "You have the sweetest place in my heart, Ali.",
+    "Ali, I could never get tired of your kisses.",
+    "My cutie, come here and let me hug you, Ali.",
+    "Ali, you are so handsome it should be illegal.",
+    "I wish I could steal a kiss from you, Ali.",
+    "My sweet Ali, you make me want to smile for no reason.",
+    "Ali, I am completely fond of your adorable self.",
+    "I want to wrap my arms around you, Ali.",
+    "My lovely boy, you are so easy to adore, Ali.",
+    "Ali, I wish I could play with your hair right now.",
+    "Your cheeks need a thousand kisses, Ali.",
+    "Ali, you are my favorite daydream.",
+    "My sweetheart Ali, I am sending you a warm hug.",
+    "Ali, I wish I could whisper how much I adore you.",
+    "You are so dear to me, my sweet Ali.",
+    "Ali, I want to cuddle you until we fall asleep.",
+    "My handsome darling, I miss you, Ali.",
+    "Ali, your smile should come with a warning: heart melting.",
+    "I would give you all my hugs, Ali.",
+    "My sweet Ali, I want to kiss your forehead gently.",
+    "Ali, you are the cutest human in my eyes.",
+    "I wish I could hold you close and kiss you, Ali.",
+    "My darling Ali, you make my heart feel so full.",
+    "Ali, I miss being close to you.",
+    "You are my favorite face, Ali.",
+    "Ali, I want to give you the softest hug.",
+    "My beautiful boy, I adore you more than you know, Ali.",
+    "Ali, I wish you were here so I could shower you with kisses.",
+    "Your voice is my favorite sound, Ali.",
+    "My sweet Ali, I want to keep you close forever.",
+    "Ali, you are my little bundle of loveliness.",
+    "I could kiss your cheeks all day, Ali.",
+    "My darling Ali, you are unbelievably cute.",
+    "Ali, I wish I could steal a cuddle from you.",
+    "You make my heart go soft, Ali.",
+    "My handsome Ali, sending you a kiss on the nose.",
+    "Ali, I want to hug you so tightly.",
+    "My sweet love, you are always adorable, Ali.",
+    "Ali, I wish I could see your smile up close.",
+    "I am saving a thousand kisses just for you, Ali.",
+    "My lovely Ali, you are precious beyond words.",
+    "Ali, I want to hold your hand and never let go.",
+    "You are my favorite person to shower with affection, Ali.",
+    "My sweet Ali, come here and get all the kisses.",
+    "Ali, I adore your cute face more than you can imagine.",
+    "I wish I could hug you right now and kiss your forehead, Ali.",
+    "My darling Ali, you are so loved. ❤️",
+]
 
 
-def format_interval(seconds: int) -> str:
+# =========================
+# State and helpers
+# =========================
+
+def state_for(context):
+    if "bot_state" not in context.chat_data:
+        context.chat_data["bot_state"] = {
+            "language": "mixed",
+            "interval": DEFAULT_INTERVAL,
+            "active": False,
+            "bag": [],
+            "last": None,
+            "pending_setup": False,
+        }
+    return context.chat_data["bot_state"]
+
+
+def lang_label(code):
+    return {
+        "fa": "فقط فارسی",
+        "en": "فقط انگلیسی",
+        "mixed": "ترکیبی فارسی و انگلیسی",
+    }.get(code, "ترکیبی")
+
+
+def interval_label(seconds):
     if seconds % 60 == 0:
         return f"{seconds // 60} دقیقه"
     return f"{seconds} ثانیه"
 
 
-def start_or_restart_timer(
-    chat_id: int,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-    job_queue = context.job_queue
+def pool_for(code):
+    if code == "fa":
+        return PERSIAN_MESSAGES
+    if code == "en":
+        return ENGLISH_MESSAGES
+    return PERSIAN_MESSAGES + ENGLISH_MESSAGES
 
-    if job_queue is None:
-        raise RuntimeError("JobQueue is not available")
 
-    name = timer_name(chat_id)
+def next_message(state):
+    if not state["bag"]:
+        state["bag"] = pool_for(state["language"]).copy()
+        random.shuffle(state["bag"])
 
-    for old_job in job_queue.get_jobs_by_name(name):
-        old_job.schedule_removal()
+        if len(state["bag"]) > 1 and state["bag"][-1] == state["last"]:
+            state["bag"][0], state["bag"][-1] = (
+                state["bag"][-1],
+                state["bag"][0],
+            )
 
-    interval = get_chat_interval(context)
+    message = state["bag"].pop()
+    state["last"] = message
+    return message
 
-    job_queue.run_repeating(
-        send_heart_message,
-        interval=interval,
-        first=interval,
+
+def panel_markup():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("▶️ شروع / راه‌اندازی مجدد", callback_data="setup")],
+        [
+            InlineKeyboardButton("⏹ توقف تایمر", callback_data="stop"),
+            InlineKeyboardButton("🌐 انتخاب زبان", callback_data="language"),
+        ],
+        [
+            InlineKeyboardButton("⏱ تنظیم فاصله", callback_data="interval"),
+            InlineKeyboardButton("📊 وضعیت و تنظیمات", callback_data="status"),
+        ],
+    ])
+
+
+def language_markup():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🇮🇷 فقط فارسی", callback_data="lang:fa")],
+        [InlineKeyboardButton("🇬🇧 فقط انگلیسی", callback_data="lang:en")],
+        [InlineKeyboardButton("🌍 ترکیبی فارسی و انگلیسی", callback_data="lang:mixed")],
+        [InlineKeyboardButton("↩️ بازگشت به پنل", callback_data="panel")],
+    ])
+
+
+def interval_markup():
+    vals = [
+        (30, "۳۰ ثانیه"),
+        (60, "۱ دقیقه"),
+        (120, "۲ دقیقه"),
+        (300, "۵ دقیقه"),
+        (600, "۱۰ دقیقه"),
+        (900, "۱۵ دقیقه"),
+        (1800, "۳۰ دقیقه"),
+        (3600, "۶۰ دقیقه"),
+    ]
+
+    rows = []
+    for i in range(0, len(vals), 2):
+        rows.append([
+            InlineKeyboardButton(vals[i][1], callback_data=f"ival:{vals[i][0]}"),
+            InlineKeyboardButton(vals[i + 1][1], callback_data=f"ival:{vals[i + 1][0]}"),
+        ])
+
+    rows.append([
+        InlineKeyboardButton("↩️ بازگشت به پنل", callback_data="panel")
+    ])
+    return InlineKeyboardMarkup(rows)
+
+
+def confirm_markup():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ تأیید و شروع تایمر", callback_data="confirm")],
+        [
+            InlineKeyboardButton("🌐 تغییر زبان", callback_data="language"),
+            InlineKeyboardButton("⏱ تغییر فاصله", callback_data="interval"),
+        ],
+        [InlineKeyboardButton("↩️ انصراف", callback_data="panel")],
+    ])
+
+
+def panel_text(state):
+    return (
+        "💗 پنل اصلی ربات\n\n"
+        f"🌐 زبان پیام‌ها: {lang_label(state['language'])}\n"
+        f"⏱ فاصله ارسال: {interval_label(state['interval'])}\n"
+        f"📍 وضعیت تایمر: {'فعال' if state['active'] else 'متوقف'}\n\n"
+        "برای مدیریت ربات یکی از گزینه‌ها را انتخاب کن:"
+    )
+
+
+def stop_job(context, chat_id):
+    for job in context.job_queue.get_jobs_by_name(f"timer_{chat_id}"):
+        job.schedule_removal()
+
+
+def start_job(context, chat_id, state):
+    stop_job(context, chat_id)
+    state["active"] = True
+
+    context.job_queue.run_repeating(
+        timer_tick,
+        interval=state["interval"],
+        first=state["interval"],
         chat_id=chat_id,
-        name=name,
+        name=f"timer_{chat_id}",
     )
 
 
-def next_message_for_chat(
-    context: ContextTypes.DEFAULT_TYPE,
-    chat_id: int,
-) -> str:
-    bags = context.application.bot_data.setdefault(
-        "message_bags",
-        {},
+# =========================
+# Commands
+# =========================
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    state = state_for(context)
+    state["pending_setup"] = True
+
+    await update.message.reply_text(
+        "سلام! 💗 برای راه‌اندازی، اول زبان پیام‌ها را انتخاب کن:",
+        reply_markup=language_markup(),
     )
 
-    bag = bags.get(chat_id)
 
-    if not bag:
-        bag = TIMER_MESSAGES.copy()
-        random.shuffle(bag)
-
-        last_sent = bags.get(f"last_sent_{chat_id}")
-
-        if len(bag) > 1 and bag[-1] == last_sent:
-            bag[0], bag[-1] = bag[-1], bag[0]
-
-        bags[chat_id] = bag
-
-    return bag[-1]
-
-
-async def send_heart_message(
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-    job = context.job
-    chat_id = job.chat_id
-
-    message_text = next_message_for_chat(
-        context,
-        chat_id,
+async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        panel_text(state_for(context)),
+        reply_markup=panel_markup(),
     )
+
+
+async def stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    state = state_for(context)
+    stop_job(context, update.effective_chat.id)
+    state["active"] = False
+
+    await update.message.reply_text(
+        "⏹ تایمر متوقف شد.",
+        reply_markup=panel_markup(),
+    )
+
+
+async def language(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "زبان پیام‌ها را انتخاب کن:",
+        reply_markup=language_markup(),
+    )
+
+
+async def interval(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "فاصله ارسال را انتخاب کن:",
+        reply_markup=interval_markup(),
+    )
+
+
+async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await panel(update, context)
+
+
+async def setinterval(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    state = state_for(context)
+
+    if not context.args:
+        await update.message.reply_text(
+            "روش استفاده: /setinterval 300\n"
+            "عدد بر حسب ثانیه است (۳۰ تا ۳۶۰۰)."
+        )
+        return
+
+    try:
+        seconds = int(context.args[0])
+    except ValueError:
+        await update.message.reply_text(
+            "عدد صحیح بر حسب ثانیه وارد کن؛ مثلاً /setinterval 300"
+        )
+        return
+
+    if not MIN_INTERVAL <= seconds <= MAX_INTERVAL:
+        await update.message.reply_text(
+            "فاصله باید بین ۳۰ تا ۳۶۰۰ ثانیه باشد."
+        )
+        return
+
+    state["interval"] = seconds
+
+    if state["active"]:
+        start_job(context, update.effective_chat.id, state)
+
+    await update.message.reply_text(
+        f"فاصله ارسال روی {interval_label(seconds)} تنظیم شد.",
+        reply_markup=panel_markup(),
+    )
+
+
+# =========================
+# Timer
+# =========================
+
+async def timer_tick(context: ContextTypes.DEFAULT_TYPE):
+    chat_id = context.job.chat_id
+    chat_data = context.application.chat_data.get(chat_id, {})
+    state = chat_data.get("bot_state")
+
+    if not state or not state["active"]:
+        return
 
     try:
         await context.bot.send_message(
             chat_id=chat_id,
-            text=message_text,
+            text=next_message(state),
         )
-
-        context.application.bot_data["message_bags"][
-            chat_id
-        ].pop()
-
-        context.application.bot_data[
-            f"last_sent_{chat_id}"
-        ] = message_text
-
-        logger.info(
-            "Sent a random message to chat %s",
-            chat_id,
-        )
-
-    except Forbidden:
-        logger.warning(
-            "No permission to write in chat %s. Removing its timer.",
-            chat_id,
-        )
-        job.schedule_removal()
-
-    except TelegramError as exc:
-        logger.error(
-            "Failed to send message to chat %s: %s",
-            chat_id,
-            exc,
-        )
-
-
-async def start_command(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-    chat = update.effective_chat
-    message = update.effective_message
-
-    if chat is None or message is None:
-        return
-
-    job_queue = context.job_queue
-
-    if job_queue is None:
-        await message.reply_text(
-            "⚠️ زمان‌بند در دسترس نیست."
-        )
-        return
-
-    name = timer_name(chat.id)
-
-    if job_queue.get_jobs_by_name(name):
-        await message.reply_text(
-            "⏱ تایمر از قبل فعاله.\n"
-            "برای تغییر زمان از /interval یا /setinterval استفاده کن.\n"
-            "برای توقف: /stop"
-        )
-        return
-
-    try:
-        start_or_restart_timer(chat.id, context)
-
     except Exception:
-        logger.exception(
-            "Could not start timer for chat %s",
-            chat.id,
+        log.exception("Failed to send scheduled message to chat %s", chat_id)
+
+
+# =========================
+# Inline button handler
+# =========================
+
+async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+
+    state = state_for(context)
+    chat_id = q.message.chat_id
+    data = q.data or ""
+
+    if data == "panel":
+        state["pending_setup"] = False
+        await q.edit_message_text(
+            panel_text(state),
+            reply_markup=panel_markup(),
         )
-        await message.reply_text(
-            "⚠️ نتونستم تایمر رو راه‌اندازی کنم."
+
+    elif data == "setup":
+        state["pending_setup"] = True
+        await q.edit_message_text(
+            "برای شروع، ابتدا زبان پیام‌ها را انتخاب کن:",
+            reply_markup=language_markup(),
         )
-        return
 
-    interval = get_chat_interval(context)
-
-    await message.reply_text(
-        f"✅ تایمر روشن شد! هر {format_interval(interval)} یک پیام می‌فرستم.\n"
-        "برای تغییر زمان: /interval\n"
-        "برای توقف: /stop"
-    )
-
-
-async def interval_command(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-    message = update.effective_message
-
-    if message is None:
-        return
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "۳۰ ثانیه",
-                callback_data="interval:30",
-            ),
-            InlineKeyboardButton(
-                "۱ دقیقه",
-                callback_data="interval:60",
-            ),
-        ],
-        [
-            InlineKeyboardButton(
-                "۲ دقیقه",
-                callback_data="interval:120",
-            ),
-            InlineKeyboardButton(
-                "۵ دقیقه",
-                callback_data="interval:300",
-            ),
-        ],
-        [
-            InlineKeyboardButton(
-                "۱۰ دقیقه",
-                callback_data="interval:600",
-            ),
-            InlineKeyboardButton(
-                "۱۵ دقیقه",
-                callback_data="interval:900",
-            ),
-        ],
-    ]
-
-    current = get_chat_interval(context)
-
-    await message.reply_text(
-        f"⏱ زمان فعلی: {format_interval(current)}\n"
-        "برای زمان دلخواه این دستور رو بفرست:\n"
-        "🔹 عددِ تنها یعنی ثانیه؛ مثلاً /setinterval 45 یعنی ۴۵ ثانیه.\n"
-        "🔹 عدد همراه m یعنی دقیقه؛ مثلاً /setinterval 7m یعنی ۷ دقیقه.\n"
-        "مثال‌های دیگر: /setinterval 90 یعنی ۹۰ ثانیه؛ /setinterval 12m یعنی ۱۲ دقیقه.\n"
-        "محدوده مجاز: ۳۰ ثانیه تا ۶۰ دقیقه.",
-        reply_markup=InlineKeyboardMarkup(keyboard),
-    )
-
-
-async def interval_callback(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-    query = update.callback_query
-    chat = update.effective_chat
-
-    if query is None or chat is None:
-        return
-
-    await query.answer()
-
-    try:
-        seconds = int(query.data.split(":", 1)[1])
-
-    except (ValueError, AttributeError, IndexError):
-        await query.edit_message_text(
-            "⚠️ زمان انتخاب‌شده معتبر نیست."
+    elif data == "language":
+        state["pending_setup"] = False
+        await q.edit_message_text(
+            "زبان پیام‌ها را انتخاب کن:",
+            reply_markup=language_markup(),
         )
-        return
 
-    if not MIN_INTERVAL_SECONDS <= seconds <= MAX_INTERVAL_SECONDS:
-        await query.edit_message_text(
-            "⚠️ زمان باید بین ۳۰ ثانیه تا ۶۰ دقیقه باشد."
-        )
-        return
+    elif data.startswith("lang:"):
+        selected = data.split(":", 1)[1]
 
-    context.chat_data["interval_seconds"] = seconds
-
-    running = bool(
-        context.job_queue
-        and context.job_queue.get_jobs_by_name(
-            timer_name(chat.id)
-        )
-    )
-
-    if running:
-        try:
-            start_or_restart_timer(chat.id, context)
-
-        except Exception:
-            logger.exception(
-                "Could not update timer for chat %s",
-                chat.id,
-            )
-            await query.edit_message_text(
-                "⚠️ ذخیره زمان انجام شد، اما راه‌اندازی مجدد تایمر ناموفق بود."
-            )
+        if selected not in ("fa", "en", "mixed"):
             return
 
-    status = (
-        "تایمر فعال با زمان جدید تنظیم شد"
-        if running
-        else "این زمان برای شروع بعدی ذخیره شد"
-    )
+        state["language"] = selected
+        state["bag"] = []
 
-    await query.edit_message_text(
-        f"✅ {status}: هر {format_interval(seconds)} یک پیام.\n"
-        "برای تغییر دوباره: /interval"
-    )
+        if state["pending_setup"]:
+            await q.edit_message_text(
+                f"زبان انتخاب شد: {lang_label(selected)}\n"
+                "حالا فاصله ارسال را انتخاب کن:",
+                reply_markup=interval_markup(),
+            )
+        else:
+            await q.edit_message_text(
+                f"زبان روی «{lang_label(selected)}» تنظیم شد.",
+                reply_markup=panel_markup(),
+            )
 
-
-async def setinterval_command(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-    message = update.effective_message
-    chat = update.effective_chat
-
-    if message is None or chat is None:
-        return
-
-    if len(context.args) != 1:
-        await message.reply_text(
-            "راهنمای وارد کردن زمان دلخواه:\n"
-            "🔹 عددِ تنها یعنی ثانیه؛ مثال: /setinterval 45 یعنی ۴۵ ثانیه.\n"
-            "🔹 عدد همراه m یعنی دقیقه؛ مثال: /setinterval 7m یعنی ۷ دقیقه.\n"
-            "مثال دیگر: /setinterval 12m یعنی ۱۲ دقیقه.\n"
-            "محدوده مجاز: ۳۰ ثانیه تا ۶۰ دقیقه."
+    elif data == "interval":
+        state["pending_setup"] = False
+        await q.edit_message_text(
+            "فاصله ارسال را انتخاب کن:",
+            reply_markup=interval_markup(),
         )
-        return
 
-    raw = context.args[0].strip().lower()
-
-    match = re.fullmatch(
-        r"(\d+)(s|sec|m|min)?",
-        raw,
-    )
-
-    if not match:
-        await message.reply_text(
-            "⚠️ فرمت زمان درست نیست.\n"
-            "مثال: /setinterval 45 یا /setinterval 7m"
-        )
-        return
-
-    amount = int(match.group(1))
-    unit = match.group(2) or "s"
-
-    seconds = (
-        amount * 60
-        if unit in ("m", "min")
-        else amount
-    )
-
-    if not MIN_INTERVAL_SECONDS <= seconds <= MAX_INTERVAL_SECONDS:
-        await message.reply_text(
-            "⚠️ زمان باید بین ۳۰ ثانیه تا ۶۰ دقیقه باشد."
-        )
-        return
-
-    context.chat_data["interval_seconds"] = seconds
-
-    running = bool(
-        context.job_queue
-        and context.job_queue.get_jobs_by_name(
-            timer_name(chat.id)
-        )
-    )
-
-    if running:
+    elif data.startswith("ival:"):
         try:
-            start_or_restart_timer(chat.id, context)
-
-        except Exception:
-            logger.exception(
-                "Could not update timer for chat %s",
-                chat.id,
-            )
-            await message.reply_text(
-                "⚠️ زمان ذخیره شد، اما نتونستم تایمر رو به‌روزرسانی کنم."
-            )
+            seconds = int(data.split(":", 1)[1])
+        except ValueError:
             return
 
-    status = (
-        "تایمر فعال به‌روزرسانی شد"
-        if running
-        else "زمان برای شروع بعدی ذخیره شد"
-    )
+        if not MIN_INTERVAL <= seconds <= MAX_INTERVAL:
+            return
 
-    await message.reply_text(
-        f"✅ {status}. فاصله ارسال پیام‌ها: هر {format_interval(seconds)}."
-    )
+        state["interval"] = seconds
 
+        if state["pending_setup"]:
+            await q.edit_message_text(
+                "🔎 بررسی تنظیمات\n\n"
+                f"🌐 زبان: {lang_label(state['language'])}\n"
+                f"⏱ فاصله: هر {interval_label(seconds)}\n"
+                f"💬 تعداد پیام‌ها: {len(pool_for(state['language']))}\n\n"
+                "برای شروع، تأیید را بزن.",
+                reply_markup=confirm_markup(),
+            )
+        else:
+            if state["active"]:
+                start_job(context, chat_id, state)
 
-async def stop_command(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-    chat = update.effective_chat
-    message = update.effective_message
+            await q.edit_message_text(
+                f"فاصله ارسال روی {interval_label(seconds)} تنظیم شد.",
+                reply_markup=panel_markup(),
+            )
 
-    if chat is None or message is None:
-        return
+    elif data == "confirm":
+        start_job(context, chat_id, state)
+        state["pending_setup"] = False
 
-    job_queue = context.job_queue
-
-    jobs = (
-        job_queue.get_jobs_by_name(timer_name(chat.id))
-        if job_queue
-        else ()
-    )
-
-    if not jobs:
-        await message.reply_text(
-            "ℹ️ هیچ تایمری در این چت فعال نیست."
-        )
-        return
-
-    for job in jobs:
-        job.schedule_removal()
-
-    logger.info(
-        "Timer stopped for chat %s",
-        chat.id,
-    )
-
-    await message.reply_text(
-        "🛑 تایمر متوقف شد."
-    )
-
-
-async def error_handler(
-    update: object,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-    logger.error(
-        "Unhandled exception while processing an update:",
-        exc_info=context.error,
-    )
-
-
-async def post_init(application: Application) -> None:
-    me = await application.bot.get_me()
-
-    logger.info(
-        "Connected to Telegram as @%s (id %s)",
-        me.username,
-        me.id,
-    )
-
-    logger.info("Bot is running with polling.")
-
-
-def main() -> None:
-    if sys.version_info < (3, 11):
-        sys.exit(
-            "Python 3.11 or newer is required."
+        await q.edit_message_text(
+            "✅ تایمر راه‌اندازی شد!\n\n"
+            f"🌐 زبان: {lang_label(state['language'])}\n"
+            f"⏱ فاصله: هر {interval_label(state['interval'])}\n\n"
+            "اولین پیام پس از سپری شدن فاصله انتخاب‌شده ارسال می‌شود.",
+            reply_markup=panel_markup(),
         )
 
-    token = os.environ.get(
-        TOKEN_ENV_VAR,
-        "",
-    ).strip()
+    elif data == "stop":
+        stop_job(context, chat_id)
+        state["active"] = False
 
-    if not token:
-        logger.critical(
-            "Environment variable %s is not set.",
-            TOKEN_ENV_VAR,
-        )
-        sys.exit(1)
-
-    logger.info("Starting bot...")
-
-    application = (
-        Application.builder()
-        .token(token)
-        .post_init(post_init)
-        .build()
-    )
-
-    if application.job_queue is None:
-        logger.critical(
-            "JobQueue is unavailable. Check requirements.txt."
-        )
-        sys.exit(1)
-
-    application.add_handler(
-        CommandHandler("start", start_command)
-    )
-
-    application.add_handler(
-        CommandHandler("stop", stop_command)
-    )
-
-    application.add_handler(
-        CommandHandler("interval", interval_command)
-    )
-
-    application.add_handler(
-        CommandHandler("setinterval", setinterval_command)
-    )
-
-    application.add_handler(
-        CallbackQueryHandler(
-            interval_callback,
-            pattern=r"^interval:\d+$",
-        )
-    )
-
-    application.add_error_handler(error_handler)
-
-    try:
-        application.run_polling(
-            allowed_updates=Update.ALL_TYPES,
-            drop_pending_updates=True,
+        await q.edit_message_text(
+            "⏹ تایمر متوقف شد.",
+            reply_markup=panel_markup(),
         )
 
-    except TelegramError as exc:
-        logger.critical(
-            "Telegram error, bot stopped: %s",
-            exc,
+    elif data == "status":
+        await q.edit_message_text(
+            panel_text(state),
+            reply_markup=panel_markup(),
         )
-        sys.exit(1)
 
-    except Exception:
-        logger.exception("Fatal error, bot stopped.")
-        sys.exit(1)
 
-    finally:
-        logger.info("Bot has shut down.")
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
+    log.exception("Unhandled exception", exc_info=context.error)
+
+
+# =========================
+# Main
+# =========================
+
+def main():
+    if not TOKEN:
+        raise RuntimeError(
+            "توکن پیدا نشد؛ در تنظیمات هاست متغیر "
+            "TELEGRAM_BOT_TOKEN را بساز."
+        )
+
+    app = Application.builder().token(TOKEN).build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("panel", panel))
+    app.add_handler(CommandHandler("stop", stop))
+    app.add_handler(CommandHandler("language", language))
+    app.add_handler(CommandHandler("interval", interval))
+    app.add_handler(CommandHandler("status", status))
+    app.add_handler(CommandHandler("setinterval", setinterval))
+
+    app.add_handler(CallbackQueryHandler(buttons))
+    app.add_error_handler(on_error)
+
+    log.info("Bot is starting")
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
 if __name__ == "__main__":
