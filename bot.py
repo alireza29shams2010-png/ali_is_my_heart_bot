@@ -8,12 +8,14 @@ import logging
 import os
 import sys
 
-from telegram import Update
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import Forbidden, TelegramError
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
 TOKEN_ENV_VAR = "TELEGRAM_BOT_TOKEN"
-INTERVAL_SECONDS = 300
+DEFAULT_INTERVAL_SECONDS = 300
+MIN_INTERVAL_SECONDS = 30
+MAX_INTERVAL_SECONDS = 3600
 # Add, remove, or edit messages in this list.
 # Each chat gets its own shuffled queue: every message is sent once
 # before the list is shuffled and used again.
@@ -71,6 +73,36 @@ logger = logging.getLogger("ali_is_my_heart_bot")
 def timer_name(chat_id: int) -> str:
     return f"heart_timer_{chat_id}"
 
+
+def get_chat_interval(context: ContextTypes.DEFAULT_TYPE) -> int:
+    return int(context.chat_data.get("interval_seconds", DEFAULT_INTERVAL_SECONDS))
+
+
+def format_interval(seconds: int) -> str:
+    if seconds % 60 == 0:
+        return f"{seconds // 60} دقیقه"
+    return f"{seconds} ثانیه"
+
+
+def start_or_restart_timer(chat_id: int, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Start the chat timer, replacing any existing timer."""
+    job_queue = context.job_queue
+    if job_queue is None:
+        raise RuntimeError("JobQueue is not available")
+
+    name = timer_name(chat_id)
+    for old_job in job_queue.get_jobs_by_name(name):
+        old_job.schedule_removal()
+
+    interval = get_chat_interval(context)
+    job_queue.run_repeating(
+        send_heart_message,
+        interval=interval,
+        first=interval,
+        chat_id=chat_id,
+        name=name,
+    )
+
 def next_message_for_chat(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> str:
     """Return the next message without repeating until this chat uses the full list."""
     import random
@@ -120,34 +152,141 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     job_queue = context.job_queue
     if job_queue is None:
         logger.error("JobQueue is not available.")
-        await message.reply_text("⚠️ Internal error: the scheduler is unavailable.")
+        await message.reply_text("⚠️ زمان‌بند در دسترس نیست.")
         return
 
     name = timer_name(chat.id)
     if job_queue.get_jobs_by_name(name):
         await message.reply_text(
-            "⏱ The timer is already running in this chat.\nSend /stop to stop it."
+            "⏱ تایمر از قبل فعاله.\n"
+            "برای تغییر زمان از /interval یا /setinterval استفاده کن.\n"
+            "برای توقف: /stop"
         )
         return
 
     try:
-        job_queue.run_repeating(
-            send_heart_message,
-            interval=INTERVAL_SECONDS,
-            first=INTERVAL_SECONDS,
-            chat_id=chat.id,
-            name=name,
-        )
+        start_or_restart_timer(chat.id, context)
     except Exception:
         logger.exception("Could not start timer for chat %s", chat.id)
-        await message.reply_text("⚠️ Could not start the timer. Please try again.")
+        await message.reply_text("⚠️ نتونستم تایمر رو راه‌اندازی کنم. دوباره تلاش کن.")
         return
 
-    logger.info("Timer started for chat %s", chat.id)
+    interval = get_chat_interval(context)
     await message.reply_text(
-        "✅ Timer started! I will send a message every 5 minutes.\n"
-        "Send /stop to stop it."
+        f"✅ تایمر روشن شد! هر {format_interval(interval)} یک پیام می‌فرستم.\n"
+        "برای تغییر زمان: /interval\n"
+        "برای توقف: /stop"
     )
+
+
+async def interval_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    if message is None:
+        return
+
+    keyboard = [
+        [
+            InlineKeyboardButton("۳۰ ثانیه", callback_data="interval:30"),
+            InlineKeyboardButton("۱ دقیقه", callback_data="interval:60"),
+        ],
+        [
+            InlineKeyboardButton("۲ دقیقه", callback_data="interval:120"),
+            InlineKeyboardButton("۵ دقیقه", callback_data="interval:300"),
+        ],
+        [
+            InlineKeyboardButton("۱۰ دقیقه", callback_data="interval:600"),
+            InlineKeyboardButton("۱۵ دقیقه", callback_data="interval:900"),
+        ],
+    ]
+    current = get_chat_interval(context)
+    await message.reply_text(
+        f"⏱ زمان فعلی: {format_interval(current)}\n"
+        "برای زمان دلخواه این دستور رو بفرست:\n"
+        "🔹 عددِ تنها یعنی ثانیه؛ مثلاً /setinterval 45 یعنی ۴۵ ثانیه.\n"
+        "🔹 عدد همراه m یعنی دقیقه؛ مثلاً /setinterval 7m یعنی ۷ دقیقه.\n"
+        "مثال‌های دیگر: /setinterval 90 یعنی ۹۰ ثانیه؛ /setinterval 12m یعنی ۱۲ دقیقه.\n"
+        "محدوده مجاز: ۳۰ ثانیه تا ۶۰ دقیقه.",
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
+
+
+async def interval_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    chat = update.effective_chat
+    if query is None or chat is None:
+        return
+
+    await query.answer()
+    try:
+        seconds = int(query.data.split(":", 1)[1])
+    except (ValueError, AttributeError, IndexError):
+        await query.edit_message_text("⚠️ زمان انتخاب‌شده معتبر نیست.")
+        return
+
+    if not MIN_INTERVAL_SECONDS <= seconds <= MAX_INTERVAL_SECONDS:
+        await query.edit_message_text("⚠️ زمان باید بین ۳۰ ثانیه تا ۶۰ دقیقه باشد.")
+        return
+
+    context.chat_data["interval_seconds"] = seconds
+    running = bool(context.job_queue and context.job_queue.get_jobs_by_name(timer_name(chat.id)))
+    if running:
+        try:
+            start_or_restart_timer(chat.id, context)
+        except Exception:
+            logger.exception("Could not update timer for chat %s", chat.id)
+            await query.edit_message_text("⚠️ ذخیره زمان انجام شد، اما راه‌اندازی مجدد تایمر ناموفق بود.")
+            return
+
+    status = "تایمر فعال با زمان جدید تنظیم شد" if running else "این زمان برای شروع بعدی ذخیره شد"
+    await query.edit_message_text(
+        f"✅ {status}: هر {format_interval(seconds)} یک پیام.\n"
+        "برای تغییر دوباره: /interval"
+    )
+
+
+async def setinterval_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    chat = update.effective_chat
+    if message is None or chat is None:
+        return
+
+    if len(context.args) != 1:
+        await message.reply_text(
+            "راهنمای وارد کردن زمان دلخواه:\n"
+            "🔹 عددِ تنها یعنی ثانیه؛ مثال: /setinterval 45 یعنی ۴۵ ثانیه.\n"
+            "🔹 عدد همراه m یعنی دقیقه؛ مثال: /setinterval 7m یعنی ۷ دقیقه.\n"
+            "مثال دیگر: /setinterval 12m یعنی ۱۲ دقیقه.\n"
+            "محدوده مجاز: ۳۰ ثانیه تا ۶۰ دقیقه."
+        )
+        return
+
+    raw = context.args[0].strip().lower()
+    match = re.fullmatch(r"(\d+)(s|sec|m|min)?", raw)
+    if not match:
+        await message.reply_text("⚠️ فرمت زمان درست نیست. نمونه: /setinterval 45 یا /setinterval 7m")
+        return
+
+    amount = int(match.group(1))
+    unit = match.group(2) or "s"
+    seconds = amount * 60 if unit in ("m", "min") else amount
+
+    if not MIN_INTERVAL_SECONDS <= seconds <= MAX_INTERVAL_SECONDS:
+        await message.reply_text("⚠️ زمان باید بین ۳۰ ثانیه تا ۶۰ دقیقه باشد.")
+        return
+
+    context.chat_data["interval_seconds"] = seconds
+    running = bool(context.job_queue and context.job_queue.get_jobs_by_name(timer_name(chat.id)))
+    if running:
+        try:
+            start_or_restart_timer(chat.id, context)
+        except Exception:
+            logger.exception("Could not update timer for chat %s", chat.id)
+            await message.reply_text("⚠️ زمان ذخیره شد، اما نتونستم تایمر رو به‌روزرسانی کنم.")
+            return
+
+    status = "تایمر فعال به‌روزرسانی شد" if running else "زمان برای شروع بعدی ذخیره شد"
+    await message.reply_text(f"✅ {status}. فاصله ارسال پیام‌ها: هر {format_interval(seconds)}.")
+
 
 async def stop_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat = update.effective_chat
@@ -195,6 +334,9 @@ def main() -> None:
 
     application.add_handler(CommandHandler("start", start_command))
     application.add_handler(CommandHandler("stop", stop_command))
+    application.add_handler(CommandHandler("interval", interval_command))
+    application.add_handler(CommandHandler("setinterval", setinterval_command))
+    application.add_handler(CallbackQueryHandler(interval_callback, pattern=r"^interval:\d+$"))
     application.add_error_handler(error_handler)
 
     try:
